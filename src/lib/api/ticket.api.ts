@@ -26,6 +26,7 @@ export const ticketApi = {
       featureId?: string | null;
       assigneeId?: string | null;
       dueDate?: string | null;
+      githubBranchEnabled?: boolean;
     }
   ) =>
     apiFetch<{ message: string; ticket: Ticket }>(
@@ -48,6 +49,7 @@ export const ticketApi = {
       featureId?: string | null;
       assigneeId?: string | null;
       dueDate?: string | null;
+      githubBranchEnabled?: boolean;
     }
   ) =>
     apiFetch<{ message: string; ticket: Ticket }>(
@@ -70,8 +72,56 @@ export const ticketApi = {
     ),
 
   claim: (projectId: string, ticketId: string) =>
-    apiFetch<{ message: string; ticket: Ticket }>(
+    apiFetch<{
+      message: string;
+      ticket: Ticket;
+      githubPermission?: {
+        status: string;
+        message?: string;
+        error?: string;
+      } | null;
+    }>(
       `/api/projects/${projectId}/tickets/${ticketId}/claim`,
+      { method: "POST" }
+    ),
+
+  release: (projectId: string, ticketId: string) =>
+    apiFetch<{
+      message: string;
+      ticket: Ticket;
+      githubPermission?: {
+        status: string;
+        message?: string;
+        error?: string;
+      } | null;
+    }>(
+      `/api/projects/${projectId}/tickets/${ticketId}/release`,
+      { method: "POST" }
+    ),
+
+  autoAssign: (projectId: string, ticketId: string) =>
+    apiFetch<{
+      message: string;
+      ticket: Ticket;
+      selectedDeveloper: {
+        userId: string;
+        name: string | null;
+        email: string | null;
+        activeTicketCount: number;
+      };
+      workloads: Array<{
+        userId: string;
+        name: string | null;
+        email: string | null;
+        activeTicketCount: number;
+      }>;
+      githubPermission?: {
+        status: string;
+        message?: string;
+        error?: string;
+      } | null;
+    }>(
+      `/api/projects/${projectId}/tickets/${ticketId}/auto-assign`,
       { method: "POST" }
     ),
 

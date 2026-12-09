@@ -9,8 +9,10 @@ import {
   Layers,
   LayoutDashboard,
   List,
+  Loader2,
   Plus,
   Settings,
+  Sparkles,
   Tag,
   Trash2,
   Users,
@@ -18,6 +20,7 @@ import {
 import { CreateTicketModal } from "@/components/projects/CreateTicketModal";
 import { KanbanBoard } from "@/components/projects/KanbanBoard";
 import { ProjectFeaturesTab } from "@/components/projects/ProjectFeaturesTab";
+import { ProjectGitHubSection } from "@/components/projects/ProjectGitHubSection";
 import { ProjectLabelsTab } from "@/components/projects/ProjectLabelsTab";
 import { ProjectMembersTab } from "@/components/projects/ProjectMembersTab";
 import { TicketDetailDrawer } from "@/components/projects/TicketDetailDrawer";
@@ -59,6 +62,7 @@ import {
 } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 import {
+  canChangeTicketAssignee,
   canCreateTickets,
   canDeleteProject,
   canManageInvitationsAndJoinRequests,
@@ -138,6 +142,44 @@ export default function ProjectWorkspacePage() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
+  const [backlogAutoAssigningId, setBacklogAutoAssigningId] = useState<
+    string | null
+  >(null);
+
+  const handleBacklogAutoAssign = async (
+    e: React.MouseEvent,
+    t: Ticket
+  ) => {
+    e.stopPropagation();
+    if (backlogAutoAssigningId) return;
+    setBacklogAutoAssigningId(t.id);
+    try {
+      const res = await ticketApi.autoAssign(projectId, t.id);
+      const devLabel =
+        res.selectedDeveloper.name ||
+        res.selectedDeveloper.email ||
+        "Developer";
+      toast({
+        title: `Assigned to: ${devLabel}`,
+        description: `${t.key} auto-assigned based on current workload.`,
+        variant: "success",
+      });
+      await loadWorkspace();
+      window.dispatchEvent(new Event("notifications:refresh"));
+    } catch (err) {
+      toast({
+        title:
+          err instanceof ApiError && err.status === 409
+            ? "Ticket already assigned"
+            : "Auto-assign failed",
+        description: err instanceof ApiError ? err.message : undefined,
+        variant: "error",
+      });
+      await loadWorkspace();
+    } finally {
+      setBacklogAutoAssigningId(null);
+    }
+  };
 
   const loadWorkspace = useCallback(async () => {
     setError(null);
@@ -429,32 +471,36 @@ export default function ProjectWorkspacePage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-4">
-            <h2 className="mb-3 text-sm font-semibold">Project Details</h2>
-            <dl className="space-y-2.5 text-xs">
-              <div className="flex justify-between">
-                <dt className="text-[var(--text-secondary)]">Key</dt>
-                <dd className="font-mono font-semibold">{project.projectKey}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[var(--text-secondary)]">Status</dt>
-                <dd>
-                  <ProjectStatusBadge status={project.status} />
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[var(--text-secondary)]">Your Role</dt>
-                <dd>{myRole ? <ProjectRoleBadge role={myRole} /> : "—"}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[var(--text-secondary)]">Ticket Counter</dt>
-                <dd className="font-mono">{project.ticketCounter}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[var(--text-secondary)]">Created</dt>
-                <dd>{new Date(project.createdAt).toLocaleDateString()}</dd>
-              </div>
-            </dl>
+          <div className="space-y-6 lg:col-span-4">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <h2 className="mb-3 text-sm font-semibold">Project Details</h2>
+              <dl className="space-y-2.5 text-xs">
+                <div className="flex justify-between">
+                  <dt className="text-[var(--text-secondary)]">Key</dt>
+                  <dd className="font-mono font-semibold">{project.projectKey}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[var(--text-secondary)]">Status</dt>
+                  <dd>
+                    <ProjectStatusBadge status={project.status} />
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[var(--text-secondary)]">Your Role</dt>
+                  <dd>{myRole ? <ProjectRoleBadge role={myRole} /> : "—"}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[var(--text-secondary)]">Ticket Counter</dt>
+                  <dd className="font-mono">{project.ticketCounter}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[var(--text-secondary)]">Created</dt>
+                  <dd>{new Date(project.createdAt).toLocaleDateString()}</dd>
+                </div>
+              </dl>
+            </div>
+
+            <ProjectGitHubSection projectId={project.id} myRole={myRole} />
           </div>
         </div>
       )}
@@ -555,9 +601,30 @@ export default function ProjectWorkspacePage() {
                         <PriorityBadge priority={t.priority} />
                       </td>
                       <td className="px-4 py-3 text-[var(--text-secondary)]">
-                        {t.assignee
-                          ? t.assignee.name || t.assignee.email
-                          : "Unassigned"}
+                        {t.assignee ? (
+                          t.assignee.name || t.assignee.email
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span>Unassigned</span>
+                            {canChangeTicketAssignee(myRole) &&
+                              t.status !== "DONE" &&
+                              t.status !== "CANCELLED" && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(backlogAutoAssigningId)}
+                                  onClick={(e) => handleBacklogAutoAssign(e, t)}
+                                  className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-500/20 disabled:opacity-50 dark:text-indigo-400"
+                                >
+                                  {backlogAutoAssigningId === t.id ? (
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                  )}
+                                  Auto-Assign
+                                </button>
+                              )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-[var(--text-secondary)]">
                         {t.feature?.name ?? "—"}
@@ -644,7 +711,12 @@ export default function ProjectWorkspacePage() {
       )}
 
       {activeTab === "settings" && (
-        <div className="max-w-xl space-y-6">
+        <div className="max-w-2xl space-y-6">
+          <ProjectGitHubSection
+            projectId={project.id}
+            myRole={myRole}
+            editable
+          />
           <form
             onSubmit={handleSaveSettings}
             className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
@@ -716,6 +788,7 @@ export default function ProjectWorkspacePage() {
         open={createTicketOpen}
         onClose={() => setCreateTicketOpen(false)}
         projectId={project.id}
+        githubSyncEnabled={Boolean(project.githubSyncEnabled)}
         members={members}
         membersLoading={false}
         membersError={null}

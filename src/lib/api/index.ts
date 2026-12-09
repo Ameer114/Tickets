@@ -11,3 +11,6 @@ export * from "./notification.api";
 export * from "./invitation.api";
 export * from "./join-request.api";
 export * from "./admin.api";
+export * from "./github.api";
+export * from "./push.api";
+export * from "./analytics.api";

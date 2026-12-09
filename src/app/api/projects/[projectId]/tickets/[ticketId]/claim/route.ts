@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/middlewares/withAuth";
 import { claimTicket } from "@/services/ticket.service";
+import { syncTicketBranchPermissions } from "@/services/github-provisioning.service";
 
 type Context = {
     params: Promise<{
@@ -27,10 +28,28 @@ export const POST = withAuth(async (request, user, context) => {
             );
         }
 
+        let githubPermission: unknown = null;
+        try {
+            githubPermission = await syncTicketBranchPermissions({
+                projectId,
+                ticketId,
+                previousAssigneeId: null,
+                newAssigneeId: user.id,
+                actorUserId: user.id,
+            });
+        } catch (ghError) {
+            console.error("Claim ticket GitHub permission error:", ghError);
+            githubPermission = {
+                status: "FAILED",
+                error: "Ticket was claimed, but GitHub branch access sync encountered an error.",
+            };
+        }
+
         return NextResponse.json(
             {
                 message: "Ticket successfully assigned to you.",
                 ticket: result.ticket,
+                githubPermission,
             },
             { status: 200 }
         );

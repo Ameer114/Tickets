@@ -98,6 +98,35 @@ enum WebhookProcessingStatus {
   FAILED
 }
 
+enum ProvisioningStatus {
+  NOT_CONFIGURED
+  PENDING
+  ACTIVE
+  FAILED
+  REVOKED
+}
+
+enum VcsConnectionStatus {
+  CONNECTED
+  DISCONNECTED
+  EXPIRED
+  ERROR
+}
+
+enum VcsJobType {
+  PROVISION_REPO
+  PROVISION_BRANCH
+  GRANT_BRANCH_ACCESS
+  REVOKE_BRANCH_ACCESS
+}
+
+enum VcsJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 // --------------------------------
 // USER
 // --------------------------------
@@ -130,6 +159,8 @@ model User {
   assignedTickets      Ticket[]             @relation("TicketAssignee")
   vcsConnections       VcsConnection[]      @relation("VcsConnectionOwner")
   vcsReviews           VcsReview[]          @relation("VcsReviewAuthor")
+  configuredVcsApps    PlatformVcsConfig[]  @relation("PlatformVcsConfigurator")
+  pushSubscriptions    PushSubscription[]
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
 }
@@ -184,8 +215,9 @@ model Project {
   description String?       @db.Text
   projectKey  String        @unique
   status      ProjectStatus @default(ACTIVE)
-  createdById String
-  ticketCounter Int @default(0)
+  createdById       String
+  ticketCounter     Int     @default(0)
+  githubSyncEnabled Boolean @default(false)
 
   creator         User                 @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
   vcsRepositories VcsRepository[]
@@ -306,6 +338,7 @@ model Ticket {
   assignee User? @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
 
   dueDate DateTime?
+  githubBranchEnabled Boolean @default(true)
 
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
@@ -315,6 +348,7 @@ model Ticket {
   activities   ActivityLog[]
   branches     TicketBranch[]
   pullRequests VcsPullRequest[]
+  commits      VcsCommit[]
 
   @@unique([projectId, ticketNumber])
   @@index([assigneeId])
@@ -414,6 +448,36 @@ model ActivityLog {
   @@index([userId])
 }
 
+model PlatformVcsConfig {
+  id                    String              @id @default(uuid())
+  provider              VcsProvider         @unique @default(GITHUB)
+  appId                 String?
+  appSlug               String?
+  installationId        String?
+  organization          String?
+  privateKeyEncrypted        String?             @db.Text
+  webhookSecretEncrypted     String?             @db.Text
+  oauthClientId              String?
+  oauthClientSecretEncrypted String?             @db.Text
+  vapidPublicKey             String?             @db.Text
+  vapidPrivateKeyEncrypted   String?             @db.Text
+  vapidSubject               String?
+  defaultVisibility          String              @default("private")
+  allowVisibilityChoice Boolean             @default(false)
+  defaultBaseBranch     String              @default("main")
+  status                VcsConnectionStatus @default(DISCONNECTED)
+  lastVerifiedAt        DateTime?
+  lastError             String?             @db.Text
+  configuredById        String?
+
+  configuredBy  User?             @relation("PlatformVcsConfigurator", fields: [configuredById], references: [id], onDelete: SetNull)
+  repositories  VcsRepository[]
+  webhookEvents VcsWebhookEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model VcsConnection {
   id          String      @id @default(uuid())
   provider    VcsProvider
@@ -421,7 +485,11 @@ model VcsConnection {
 
   externalAccountId String
   accountLogin      String
+  avatarUrl         String?             @db.Text
   installationId    String?
+  status            VcsConnectionStatus @default(CONNECTED)
+  lastVerifiedAt    DateTime?
+  lastError         String?             @db.Text
 
   accessTokenEncrypted  String?   @db.Text
   refreshTokenEncrypted String?   @db.Text
@@ -440,23 +508,32 @@ model VcsConnection {
 }
 
 model VcsRepository {
-  id           String @id @default(uuid())
-  projectId    String
-  connectionId String
+  id               String  @id @default(uuid())
+  projectId        String  @unique
+  connectionId     String?
+  platformConfigId String?
 
-  externalRepoId String
-  name           String
-  fullName       String
-  htmlUrl        String  @db.Text
-  defaultBranch  String?
-  isPrivate      Boolean @default(false)
-  isArchived     Boolean @default(false)
+  externalRepoId      String?
+  owner               String?
+  name                String
+  fullName            String
+  htmlUrl             String?            @db.Text
+  defaultBranch       String?            @default("main")
+  visibility          String             @default("private")
+  isPrivate           Boolean            @default(true)
+  isArchived          Boolean            @default(false)
+  provisioningStatus  ProvisioningStatus @default(PENDING)
+  branchNamingPattern String             @default("{key}-{slug}")
+  lastSyncedAt        DateTime?
+  lastError           String?            @db.Text
 
-  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  connection VcsConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  connection     VcsConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  platformConfig PlatformVcsConfig? @relation(fields: [platformConfigId], references: [id], onDelete: SetNull)
 
   branches      VcsBranch[]
   pullRequests  VcsPullRequest[]
+  commits       VcsCommit[]
   webhookEvents VcsWebhookEvent[]
 
   createdAt DateTime @default(now())
@@ -464,20 +541,27 @@ model VcsRepository {
 
   @@unique([connectionId, externalRepoId])
   @@index([projectId])
+  @@index([fullName])
 }
 
 model VcsBranch {
   id           String @id @default(uuid())
   repositoryId String
 
-  name          String
-  isDefault     Boolean @default(false)
-  isProtected   Boolean @default(false)
-  lastCommitSha String?
+  name               String
+  url                String?            @db.Text
+  baseBranch         String?
+  isDefault          Boolean            @default(false)
+  isProtected        Boolean            @default(false)
+  lastCommitSha      String?
+  provisioningStatus ProvisioningStatus @default(PENDING)
+  lastSyncedAt       DateTime?
+  lastError          String?            @db.Text
 
   repository VcsRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
 
   ticketLinks TicketBranch[]
+  commits     VcsCommit[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -491,13 +575,24 @@ model TicketBranch {
   ticketId String
   branchId String
 
+  createdByUserId     String?
+  assignedDeveloperId String?
+  permissionStatus    ProvisioningStatus @default(NOT_CONFIGURED)
+  githubRulesetId     String?
+  permissionError     String?            @db.Text
+  permissionGrantedAt DateTime?
+  permissionRevokedAt DateTime?
+  lastSyncedAt        DateTime?
+
   ticket Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   branch VcsBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([ticketId, branchId])
   @@index([branchId])
+  @@index([assignedDeveloperId])
 }
 
 model VcsPullRequest {
@@ -514,9 +609,11 @@ model VcsPullRequest {
   sourceBranch String
   targetBranch String
 
-  state       PullRequestState @default(OPEN)
-  authorLogin String?
-  mergedAt    DateTime?
+  state        PullRequestState @default(OPEN)
+  reviewState  ReviewState      @default(PENDING)
+  authorLogin  String?
+  mergedAt     DateTime?
+  lastSyncedAt DateTime         @default(now())
 
   repository VcsRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
   ticket     Ticket?       @relation(fields: [ticketId], references: [id], onDelete: SetNull)
@@ -530,6 +627,30 @@ model VcsPullRequest {
   @@unique([repositoryId, number])
   @@index([ticketId])
   @@index([repositoryId, state])
+}
+
+model VcsCommit {
+  id           String  @id @default(uuid())
+  repositoryId String
+  branchId     String?
+  ticketId     String?
+
+  sha         String
+  message     String    @db.Text
+  authorLogin String?
+  authorEmail String?
+  url         String    @db.Text
+  committedAt DateTime?
+
+  repository VcsRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  branch     VcsBranch?    @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  ticket     Ticket?       @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@unique([repositoryId, sha])
+  @@index([ticketId, committedAt])
+  @@index([branchId])
 }
 
 model VcsReview {
@@ -552,26 +673,61 @@ model VcsReview {
 }
 
 model VcsWebhookEvent {
-  id           String  @id @default(uuid())
-  connectionId String
-  repositoryId String?
+  id               String  @id @default(uuid())
+  connectionId     String?
+  platformConfigId String?
+  repositoryId     String?
 
-  deliveryId String
-  eventType  String
-  payload    Json
-
+  provider     VcsProvider             @default(GITHUB)
+  deliveryId   String
+  eventType    String
+  payload      Json
   status       WebhookProcessingStatus @default(RECEIVED)
   processedAt  DateTime?
   errorMessage String?                 @db.Text
 
-  connection VcsConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-  repository VcsRepository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  connection     VcsConnection?     @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  platformConfig PlatformVcsConfig? @relation(fields: [platformConfigId], references: [id], onDelete: SetNull)
+  repository     VcsRepository?     @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
 
   receivedAt DateTime @default(now())
 
-  @@unique([connectionId, deliveryId])
+  @@unique([provider, deliveryId])
   @@index([status, receivedAt])
   @@index([repositoryId])
+}
+
+model VcsSyncJob {
+  id             String       @id @default(uuid())
+  type           VcsJobType
+  status         VcsJobStatus @default(PENDING)
+  idempotencyKey String       @unique
+  projectId      String?
+  ticketId       String?
+  targetUserId   String?
+  attempts       Int          @default(0)
+  lastError      String?      @db.Text
+  nextRetryAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, nextRetryAt])
+  @@index([projectId])
+  @@index([ticketId])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique @db.Text
+  p256dh    String   @db.Text
+  auth      String   @db.Text
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 //notifications
@@ -585,6 +741,14 @@ enum NotificationType {
   PR_CREATED
   PR_REVIEWED
   PR_MERGED
+  REPO_PROVISIONED
+  REPO_PROVISIONING_FAILED
+  BRANCH_PROVISIONED
+  BRANCH_PROVISIONING_FAILED
+  BRANCH_ACCESS_GRANTED
+  BRANCH_ACCESS_FAILED
+  BRANCH_ACCESS_REVOKED
+  TICKET_COMPLETED
   SYSTEM
 }
 

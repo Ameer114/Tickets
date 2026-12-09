@@ -1,11 +1,16 @@
 
 import { prisma } from "@/lib/prisma";
+import {
+  ACTIVE_WORKLOAD_STATUSES,
+  classifyWorkloadLevel,
+} from "@/lib/auto-assign";
 
 type CreateProjectInput = {
     name: string;
     description?: string;
     projectKey: string;
     createdById: string;
+    githubSyncEnabled?: boolean;
 };
 
 // Create a project
@@ -17,6 +22,7 @@ export async function createProject(data: CreateProjectInput) {
       description: data.description?.trim() || null,
       projectKey: data.projectKey.trim().toUpperCase(),
       createdById: data.createdById,
+      githubSyncEnabled: Boolean(data.githubSyncEnabled),
 
       members: {
         create: {
@@ -240,26 +246,53 @@ export async function getProjectMembers(
 
   if (!isMember) return null;
 
-  return await prisma.projectMember.findMany({
-    where: {
-      projectId,
-    },
-    select: {
-      id: true,
-      userId: true,
-      role: true,
-      joinedAt: true,
-      user: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
+  const [members, activeCounts] = await Promise.all([
+    prisma.projectMember.findMany({
+      where: {
+        projectId,
+      },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        joinedAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
         },
       },
-    },
-    orderBy: {
-      joinedAt: "asc",
-    },
+      orderBy: {
+        joinedAt: "asc",
+      },
+    }),
+    prisma.ticket.groupBy({
+      by: ["assigneeId"],
+      where: {
+        projectId,
+        assigneeId: { not: null },
+        status: { in: [...ACTIVE_WORKLOAD_STATUSES] },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const countMap = new Map<string, number>();
+  for (const row of activeCounts) {
+    if (row.assigneeId) {
+      countMap.set(row.assigneeId, row._count._all);
+    }
+  }
+
+  return members.map((m) => {
+    const activeTicketCount = countMap.get(m.userId) ?? 0;
+    return {
+      ...m,
+      activeTicketCount,
+      workloadLevel: classifyWorkloadLevel(activeTicketCount),
+    };
   });
 }
 

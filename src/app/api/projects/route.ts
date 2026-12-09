@@ -5,6 +5,7 @@ import {
   createProject,
   getProjects,
 } from "@/services/project.service";
+import { provisionProjectRepository } from "@/services/github-provisioning.service";
 
 // GET - Fetch projects belonging to the logged-in user
 export const GET = withAuth(async (request, user) => {
@@ -20,7 +21,7 @@ export const GET = withAuth(async (request, user) => {
 export const POST = withAuth(async (request, user) => {
   try {
     const body = await request.json();
-    const { name, description, projectKey } = body;
+    const { name, description, projectKey, visibility, githubSyncEnabled } = body;
 
     // Validate required fields
     if (
@@ -46,17 +47,47 @@ export const POST = withAuth(async (request, user) => {
       );
     }
 
+    const syncEnabled = Boolean(githubSyncEnabled);
+
     const project = await createProject({
       name,
       description,
       projectKey,
       createdById: user.id,
+      githubSyncEnabled: syncEnabled,
     });
+
+    let github: unknown = null;
+    if (syncEnabled) {
+      try {
+        const requestedVisibility =
+          visibility === "public" || visibility === "private"
+            ? visibility
+            : undefined;
+        github = await provisionProjectRepository({
+          projectId: project.id,
+          actorUserId: user.id,
+          requestedVisibility,
+        });
+      } catch (ghError) {
+        console.error("Project GitHub provisioning error:", ghError);
+        github = {
+          status: "FAILED",
+          error: "GitHub repository provisioning encountered an unexpected error.",
+        };
+      }
+    } else {
+      github = {
+        enabled: false,
+        status: "DISABLED",
+      };
+    }
 
     return NextResponse.json(
       {
         message: "Project created successfully",
         project,
+        github,
       },
       { status: 201 }
     );

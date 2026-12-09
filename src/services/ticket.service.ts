@@ -1,5 +1,12 @@
 
+import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+    ACTIVE_WORKLOAD_STATUSES,
+    selectLeastBusyDeveloper,
+    type DeveloperWorkloadCandidate,
+} from "@/lib/auto-assign";
+import { createNotification } from "@/services/notification.service";
 
 const TICKET_TYPES = ["TASK", "BUG", "STORY"] as const;
 const TICKET_STATUSES = [
@@ -24,6 +31,7 @@ type CreateTicketInput = {
     featureId?: string | null;
     assigneeId?: string | null;
     dueDate?: string | null;
+    githubBranchEnabled?: boolean;
 };
 
 type UpdateTicketInput = {
@@ -186,10 +194,13 @@ export const createTicket = async (
         const project = await tx.project.update({
             where: { id: projectId },
             data: { ticketCounter: { increment: 1 } },
-            select: { projectKey: true, ticketCounter: true },
+            select: { projectKey: true, ticketCounter: true, githubSyncEnabled: true },
         });
 
         const key = `${project.projectKey}-${project.ticketCounter}`;
+        const branchEnabled = project.githubSyncEnabled
+            ? data.githubBranchEnabled ?? true
+            : false;
 
         const created = await tx.ticket.create({
             data: {
@@ -204,6 +215,7 @@ export const createTicket = async (
                 featureId: data.featureId || null,
                 assigneeId: data.assigneeId || null,
                 dueDate: data.dueDate ? new Date(data.dueDate) : null,
+                githubBranchEnabled: branchEnabled,
             },
             include: {
                 assignee: { select: { id: true, name: true, email: true } },
@@ -346,7 +358,10 @@ export const updateTicket = async (
         return updated;
     });
 
-    return { ticket };
+    return {
+        ticket,
+        previousAssigneeId: existingTicket.assigneeId,
+    };
 };
 
 export const deleteTicket = async (
@@ -381,22 +396,23 @@ export const deleteTicket = async (
 
 
 
-// Get unassigned tickets that developers can pick
+// Get unassigned tickets that project members can claim
 export const getAvailableTickets = async (
     projectId: string,
     userId: string
 ) => {
-    const membership = await prisma.projectMember.findFirst({
+    const membership = await prisma.projectMember.findUnique({
         where: {
-            projectId,
-            userId,
-            role: "DEVELOPER",
+            userId_projectId: {
+                userId,
+                projectId,
+            },
         },
     });
 
     if (!membership) {
         return {
-            error: "Only project developers can view available tickets.",
+            error: "Only members of this project can view available tickets.",
             status: 403,
         };
     }
@@ -428,25 +444,26 @@ export const getAvailableTickets = async (
     return { tickets };
 };
 
-// Developer manually claims an unassigned ticket
+// Project member manually claims an unassigned ticket
 export const claimTicket = async (
     projectId: string,
     ticketId: string,
     userId: string
 ) => {
     return await prisma.$transaction(async (tx) => {
-        // 1. Verify developer membership
-        const membership = await tx.projectMember.findFirst({
+        // 1. Verify project membership (any member role can claim unassigned tickets)
+        const membership = await tx.projectMember.findUnique({
             where: {
-                projectId,
-                userId,
-                role: "DEVELOPER",
+                userId_projectId: {
+                    userId,
+                    projectId,
+                },
             },
         });
 
         if (!membership) {
             return {
-                error: "Only project developers can claim tickets.",
+                error: "Only members of this project can claim available tickets.",
                 status: 403,
             };
         }
@@ -545,4 +562,463 @@ export const claimTicket = async (
             ticket: updatedTicket,
         };
     });
+};
+
+// Release an assigned ticket back to the available queue
+export const releaseTicket = async (
+    projectId: string,
+    ticketId: string,
+    userId: string
+) => {
+    return await prisma.$transaction(async (tx) => {
+        const membership = await tx.projectMember.findUnique({
+            where: {
+                userId_projectId: {
+                    userId,
+                    projectId,
+                },
+            },
+        });
+
+        if (!membership) {
+            return {
+                error: "You are not a member of this project.",
+                status: 403,
+            };
+        }
+
+        const ticket = await tx.ticket.findFirst({
+            where: { id: ticketId, projectId },
+        });
+
+        if (!ticket) {
+            return {
+                error: "Ticket not found in this project.",
+                status: 404,
+            };
+        }
+
+        if (!ticket.assigneeId) {
+            return {
+                error: "This ticket is already unassigned.",
+                status: 409,
+            };
+        }
+
+        const isTeamLead = membership.role === "TEAM_LEAD";
+        const isCurrentAssignee = ticket.assigneeId === userId;
+
+        if (!isTeamLead && !isCurrentAssignee) {
+            return {
+                error: "Only the assigned developer or Team Lead can release this ticket.",
+                status: 403,
+            };
+        }
+
+        const previousAssigneeId = ticket.assigneeId;
+
+        const released = await tx.ticket.updateMany({
+            where: {
+                id: ticketId,
+                projectId,
+                assigneeId: previousAssigneeId,
+            },
+            data: {
+                assigneeId: null,
+            },
+        });
+
+        if (released.count === 0) {
+            return {
+                error: "Ticket assignment changed concurrently. Please refresh.",
+                status: 409,
+            };
+        }
+
+        const updatedTicket = await tx.ticket.findUnique({
+            where: { id: ticketId },
+            include: {
+                assignee: {
+                    select: { id: true, name: true, email: true },
+                },
+                feature: true,
+            },
+        });
+
+        await tx.activityLog.create({
+            data: {
+                action: "TICKET_RELEASED",
+                details: {
+                    message: "Ticket released back to the available queue.",
+                    ticketKey: ticket.key,
+                    previousAssigneeId,
+                },
+                projectId,
+                ticketId,
+                userId,
+            },
+        });
+
+        // Notify Team Leads if a developer released their ticket
+        const leads = await tx.projectMember.findMany({
+            where: { projectId, role: "TEAM_LEAD" },
+            select: { userId: true },
+        });
+
+        const recipients = new Set<string>(
+            leads.map((l) => l.userId).filter((id) => id !== userId)
+        );
+        if (previousAssigneeId !== userId) {
+            recipients.add(previousAssigneeId);
+        }
+
+        if (recipients.size > 0) {
+            await tx.notification.createMany({
+                data: Array.from(recipients).map((recipientId) => ({
+                    userId: recipientId,
+                    type: "TICKET_ASSIGNED" as const,
+                    title: "Ticket released",
+                    message: `${ticket.key}: ${ticket.title} was released back to available tasks.`,
+                    link: `/projects/${projectId}/tickets/${ticketId}`,
+                    metadata: {
+                        ticketId,
+                        projectId,
+                        previousAssigneeId,
+                    },
+                })),
+            });
+        }
+
+        return {
+            success: true,
+            ticket: updatedTicket,
+            previousAssigneeId,
+        };
+    });
+};
+
+// Automatically assign an unassigned ticket to the eligible DEVELOPER with lowest active workload
+export const autoAssignTicket = async (
+    projectId: string,
+    ticketId: string,
+    requesterId: string
+) => {
+    const MAX_SERIALIZATION_RETRIES = 3;
+
+    type TxResult =
+        | { error: string; status: number }
+        | {
+              success: true;
+              ticket: NonNullable<Awaited<ReturnType<typeof prisma.ticket.findUnique>>>;
+              selectedDeveloper: DeveloperWorkloadCandidate;
+              workloads: DeveloperWorkloadCandidate[];
+              teamLeadRecipients: string[];
+          };
+
+    let outcome: TxResult | null = null;
+
+    for (let attempt = 1; attempt <= MAX_SERIALIZATION_RETRIES; attempt++) {
+        try {
+            outcome = await prisma.$transaction(
+                async (tx) => {
+                    // 1. Verify requester permission (only Team Lead can assign tickets)
+                    const requesterMembership = await tx.projectMember.findUnique({
+                        where: {
+                            userId_projectId: {
+                                userId: requesterId,
+                                projectId,
+                            },
+                        },
+                    });
+
+                    if (!requesterMembership || requesterMembership.role !== "TEAM_LEAD") {
+                        return {
+                            error: "Only the Team Lead can automatically assign tickets.",
+                            status: 403,
+                        };
+                    }
+
+                    // 2. Verify target ticket belongs to project & is eligible
+                    const ticket = await tx.ticket.findFirst({
+                        where: { id: ticketId, projectId },
+                    });
+
+                    if (!ticket) {
+                        return {
+                            error: "Ticket not found in this project.",
+                            status: 404,
+                        };
+                    }
+
+                    if (ticket.assigneeId) {
+                        return {
+                            error: "This ticket has already been assigned.",
+                            status: 409,
+                        };
+                    }
+
+                    if (ticket.status === "DONE" || ticket.status === "CANCELLED") {
+                        return {
+                            error: "Completed or cancelled tickets cannot be auto-assigned.",
+                            status: 400,
+                        };
+                    }
+
+                    // 3. Retrieve active project DEVELOPER members ONLY (exclude TEAM_LEAD & TEACHER)
+                    const developerMembers = await tx.projectMember.findMany({
+                        where: {
+                            projectId,
+                            role: "DEVELOPER",
+                        },
+                        include: {
+                            user: {
+                                select: { id: true, name: true, email: true },
+                            },
+                        },
+                    });
+
+                    if (developerMembers.length === 0) {
+                        return {
+                            error: "No eligible developers are available for automatic assignment.",
+                            status: 400,
+                        };
+                    }
+
+                    const devUserIds = developerMembers.map((m) => m.userId);
+
+                    // 4. Calculate active assigned tickets per developer in THIS project only
+                    const [activeGroups, ticketMaxDates, autoLogs] = await Promise.all([
+                        tx.ticket.groupBy({
+                            by: ["assigneeId"],
+                            where: {
+                                projectId,
+                                assigneeId: { in: devUserIds },
+                                status: { in: [...ACTIVE_WORKLOAD_STATUSES] },
+                            },
+                            _count: { _all: true },
+                        }),
+                        tx.ticket.groupBy({
+                            by: ["assigneeId"],
+                            where: {
+                                projectId,
+                                assigneeId: { in: devUserIds },
+                            },
+                            _max: { updatedAt: true },
+                        }),
+                        tx.activityLog.findMany({
+                            where: {
+                                projectId,
+                                action: {
+                                    in: ["TICKET_AUTO_ASSIGNED", "TICKET_SELF_ASSIGNED"],
+                                },
+                            },
+                            select: {
+                                action: true,
+                                userId: true,
+                                createdAt: true,
+                                details: true,
+                            },
+                            orderBy: { createdAt: "desc" },
+                            take: 200,
+                        }),
+                    ]);
+
+                    const activeCountMap = new Map<string, number>();
+                    for (const row of activeGroups) {
+                        if (row.assigneeId) {
+                            activeCountMap.set(row.assigneeId, row._count._all);
+                        }
+                    }
+
+                    const lastAssignedMap = new Map<string, Date>();
+                    for (const row of ticketMaxDates) {
+                        if (row.assigneeId && row._max.updatedAt) {
+                            lastAssignedMap.set(row.assigneeId, row._max.updatedAt);
+                        }
+                    }
+
+                    for (const log of autoLogs) {
+                        let targetId: string | null = null;
+                        if (log.action === "TICKET_SELF_ASSIGNED") {
+                            targetId = log.userId;
+                        } else if (
+                            log.details &&
+                            typeof log.details === "object" &&
+                            "newAssigneeId" in log.details &&
+                            typeof (log.details as { newAssigneeId?: unknown }).newAssigneeId === "string"
+                        ) {
+                            targetId = (log.details as { newAssigneeId: string }).newAssigneeId;
+                        }
+                        if (targetId && devUserIds.includes(targetId)) {
+                            const existing = lastAssignedMap.get(targetId);
+                            if (!existing || log.createdAt > existing) {
+                                lastAssignedMap.set(targetId, log.createdAt);
+                            }
+                        }
+                    }
+
+                    const workloads: DeveloperWorkloadCandidate[] = developerMembers.map((m) => ({
+                        userId: m.userId,
+                        name: m.user.name,
+                        email: m.user.email,
+                        activeTicketCount: activeCountMap.get(m.userId) ?? 0,
+                        lastAssignedAt: lastAssignedMap.get(m.userId) ?? null,
+                    }));
+
+                    const winner = selectLeastBusyDeveloper(workloads);
+                    if (!winner) {
+                        return {
+                            error: "No eligible developers are available for automatic assignment.",
+                            status: 400,
+                        };
+                    }
+
+                    // 5. Atomic conditional assignment to prevent concurrent double-assignment
+                    const assigned = await tx.ticket.updateMany({
+                        where: {
+                            id: ticketId,
+                            projectId,
+                            assigneeId: null,
+                            status: { notIn: ["DONE", "CANCELLED"] },
+                        },
+                        data: {
+                            assigneeId: winner.userId,
+                        },
+                    });
+
+                    if (assigned.count === 0) {
+                        return {
+                            error: "This ticket has already been assigned.",
+                            status: 409,
+                        };
+                    }
+
+                    const updatedTicket = await tx.ticket.findUnique({
+                        where: { id: ticketId },
+                        include: {
+                            assignee: {
+                                select: { id: true, name: true, email: true },
+                            },
+                            feature: {
+                                select: { id: true, name: true },
+                            },
+                        },
+                    });
+
+                    if (!updatedTicket) {
+                        return {
+                            error: "Ticket not found after update.",
+                            status: 404,
+                        };
+                    }
+
+                    const devDisplayName =
+                        winner.name || winner.email || "Developer";
+                    const assignedAt = new Date().toISOString();
+
+                    // 6. Record detailed workload-balancing activity log
+                    await tx.activityLog.create({
+                        data: {
+                            action: "TICKET_AUTO_ASSIGNED",
+                            details: {
+                                message: `Ticket automatically assigned to ${devDisplayName} based on workload balancing.`,
+                                ticketId: updatedTicket.id,
+                                ticketKey: updatedTicket.key,
+                                previousAssigneeId: null,
+                                newAssigneeId: winner.userId,
+                                newAssigneeName: devDisplayName,
+                                requestedById: requesterId,
+                                assignmentMethod: "AUTO",
+                                assignedAt,
+                                workloadAtAssignment: winner.activeTicketCount,
+                            },
+                            projectId,
+                            ticketId: updatedTicket.id,
+                            userId: requesterId,
+                        },
+                    });
+
+                    const leads = await tx.projectMember.findMany({
+                        where: { projectId, role: "TEAM_LEAD" },
+                        select: { userId: true },
+                    });
+
+                    return {
+                        success: true as const,
+                        ticket: updatedTicket,
+                        selectedDeveloper: winner,
+                        workloads,
+                        teamLeadRecipients: leads
+                            .map((l) => l.userId)
+                            .filter((id) => id !== requesterId && id !== winner.userId),
+                    };
+                },
+                {
+                    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+                }
+            );
+            break;
+        } catch (err) {
+            const isSerializationConflict =
+                typeof err === "object" &&
+                err !== null &&
+                "code" in err &&
+                (err as { code?: string }).code === "P2034";
+
+            if (isSerializationConflict && attempt < MAX_SERIALIZATION_RETRIES) {
+                continue;
+            }
+            throw err;
+        }
+    }
+
+    if (!outcome) {
+        return {
+            error: "Auto-assign could not complete due to concurrent updates. Please try again.",
+            status: 409,
+        };
+    }
+
+    if ("error" in outcome) {
+        return outcome;
+    }
+
+    // 7. Send in-app + web-push notifications via NotificationService
+    const { ticket, selectedDeveloper, teamLeadRecipients } = outcome;
+    const devLabel = selectedDeveloper.name || selectedDeveloper.email || "Developer";
+
+    await createNotification({
+        userId: selectedDeveloper.userId,
+        type: "TICKET_ASSIGNED",
+        title: "New ticket assigned to you",
+        message: `${ticket.key} - ${ticket.title} has been automatically assigned to you based on your current workload.`,
+        link: `/projects/${projectId}/tickets/${ticket.id}`,
+        metadata: {
+            ticketId: ticket.id,
+            projectId,
+            assigneeId: selectedDeveloper.userId,
+            assignmentMethod: "AUTO",
+            workloadAtAssignment: selectedDeveloper.activeTicketCount,
+        },
+    });
+
+    await Promise.all(
+        teamLeadRecipients.map((leadId) =>
+            createNotification({
+                userId: leadId,
+                type: "TICKET_ASSIGNED",
+                title: `${ticket.key} auto-assigned`,
+                message: `${ticket.key} was automatically assigned to ${devLabel} (${selectedDeveloper.activeTicketCount} active tickets).`,
+                link: `/projects/${projectId}/tickets/${ticket.id}`,
+                metadata: {
+                    ticketId: ticket.id,
+                    projectId,
+                    assigneeId: selectedDeveloper.userId,
+                    assignmentMethod: "AUTO",
+                },
+            })
+        )
+    );
+
+    return outcome;
 };

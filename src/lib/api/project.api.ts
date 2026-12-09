@@ -14,8 +14,19 @@ export const projectApi = {
     name: string;
     description?: string;
     projectKey: string;
+    githubSyncEnabled?: boolean;
+    visibility?: "private" | "public";
   }) =>
-    apiFetch<{ message: string; project: Project }>("/api/projects", {
+    apiFetch<{
+      message: string;
+      project: Project;
+      github?: {
+        enabled?: boolean;
+        status: string;
+        repository?: unknown;
+        error?: string;
+      } | null;
+    }>("/api/projects", {
       method: "POST",
       body: JSON.stringify(data),
     }),

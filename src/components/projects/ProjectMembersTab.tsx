@@ -259,6 +259,8 @@ export function ProjectMembersTab({
                 <th className="px-4 py-3 font-semibold">Member</th>
                 <th className="px-4 py-3 font-semibold">Email</th>
                 <th className="px-4 py-3 font-semibold">Project Role</th>
+                <th className="px-4 py-3 font-semibold">Active Tickets</th>
+                <th className="px-4 py-3 font-semibold">Workload</th>
                 <th className="px-4 py-3 font-semibold">Joined Date</th>
                 {canManage && (
                   <th className="px-4 py-3 text-right font-semibold">Actions</th>
@@ -303,6 +305,28 @@ export function ProjectMembersTab({
                       </select>
                     ) : (
                       <ProjectRoleBadge role={m.role} />
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-[var(--text-primary)]">
+                    {m.activeTicketCount ?? 0}
+                  </td>
+                  <td className="px-4 py-3">
+                    {m.role === "DEVELOPER" ? (
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          m.workloadLevel === "High"
+                            ? "bg-red-500/10 text-red-700 dark:text-red-400"
+                            : m.workloadLevel === "Medium"
+                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                              : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                        }`}
+                      >
+                        {m.workloadLevel ?? "Low"}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        — (Not in pool)
+                      </span>
                     )}
                   </td>
                   <td className="px-4 py-3 text-[var(--text-muted)]">
