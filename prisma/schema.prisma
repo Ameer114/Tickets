@@ -1,0 +1,624 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Roles across the entire platform
+
+enum GlobalRole {
+  USER
+  TEACHER
+  PLATFORM_ADMIN
+}
+
+// Roles within an individual project
+enum ProjectRole {
+  DEVELOPER
+  TEACHER
+  TEAM_LEAD
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum FeatureStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum TicketType {
+  TASK
+  BUG
+  STORY
+}
+
+enum TicketStatus {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+  CANCELLED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum VcsProvider {
+  GITHUB
+  GITLAB
+  BITBUCKET
+  GITEA
+  FORGEJO
+}
+
+enum PullRequestState {
+  OPEN
+  CLOSED
+  MERGED
+}
+
+enum ReviewState {
+  PENDING
+  COMMENTED
+  APPROVED
+  CHANGES_REQUESTED
+  DISMISSED
+}
+
+enum WebhookProcessingStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+}
+
+// --------------------------------
+// USER
+// --------------------------------
+
+model User {
+  id            String     @id @default(uuid())
+  name          String?
+  email         String?    @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+  globalRole    GlobalRole @default(USER)
+
+  adminActions     AdminAuditLog[] @relation("AdminAuditActor")
+  adminRoleChanges AdminAuditLog[] @relation("AdminAuditTarget")
+
+  accounts             Account[]
+  sessions             Session[]
+  comments             Comment[]
+  activities           ActivityLog[]
+  uploadedAttachments  Attachment[]
+  notifications        Notification[]
+  memberships          ProjectMember[]
+  createdProjects      Project[]            @relation("ProjectCreator")
+  sentInvitations      ProjectInvitation[]  @relation("InvitationSender")
+  receivedJoinRequests ProjectJoinRequest[] @relation("JoinRequestUser")
+  reviewedJoinRequests ProjectJoinRequest[] @relation("JoinRequestReviewer")
+  createdFeatures      Feature[]            @relation("FeatureCreator")
+  createdTickets       Ticket[]             @relation("TicketCreator")
+  assignedTickets      Ticket[]             @relation("TicketAssignee")
+  vcsConnections       VcsConnection[]      @relation("VcsConnectionOwner")
+  vcsReviews           VcsReview[]          @relation("VcsReviewAuthor")
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+}
+
+// --------------------------------
+// OAUTH ACCOUNT
+// --------------------------------
+
+model Account {
+  id                String @id @default(uuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+
+  refresh_token String? @db.Text
+  access_token  String? @db.Text
+  expires_at    Int?
+  token_type    String?
+  scope         String?
+  id_token      String? @db.Text
+  session_state String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+// --------------------------------
+// SESSION
+// --------------------------------
+
+model Session {
+  id           String   @id @default(uuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// --------------------------------
+// PROJECT
+// --------------------------------
+
+model Project {
+  id          String        @id @default(uuid())
+  name        String
+  description String?       @db.Text
+  projectKey  String        @unique
+  status      ProjectStatus @default(ACTIVE)
+  createdById String
+  ticketCounter Int @default(0)
+
+  creator         User                 @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  vcsRepositories VcsRepository[]
+  members         ProjectMember[]
+  invitations     ProjectInvitation[]
+  joinRequests    ProjectJoinRequest[]
+  features        Feature[]
+  tickets         Ticket[]
+  labels          Label[]
+  activities      ActivityLog[]
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([createdById])
+}
+
+// --------------------------------
+// PROJECT MEMBERSHIP
+// --------------------------------
+
+model ProjectMember {
+  id        String      @id @default(uuid())
+  userId    String
+  projectId String
+  role      ProjectRole
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  joinedAt DateTime @default(now())
+
+  @@unique([userId, projectId])
+  @@index([projectId, role])
+}
+
+model ProjectInvitation {
+  id          String           @id @default(uuid())
+  projectId   String
+  invitedById String
+  email       String
+  role        ProjectRole
+  status      InvitationStatus @default(PENDING)
+  expiresAt   DateTime
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  invitedBy User     @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId, status])
+  @@index([email])
+}
+
+model ProjectJoinRequest {
+  id           String            @id @default(uuid())
+  projectId    String
+  userId       String
+  message      String?           @db.Text
+  status       JoinRequestStatus @default(PENDING)
+  reviewedById String?
+  reviewedAt   DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  user User @relation("JoinRequestUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  reviewedBy User?    @relation("JoinRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([projectId, userId])
+  @@index([projectId, status])
+}
+
+model Feature {
+  id          String        @id @default(uuid())
+  name        String
+  description String?       @db.Text
+  status      FeatureStatus @default(PLANNED)
+
+  projectId   String
+  createdById String
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("FeatureCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  tickets Ticket[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, name])
+  @@index([projectId, status])
+}
+
+model Ticket {
+  id          String  @id @default(uuid())
+  key         String  @unique
+  ticketNumber Int
+  title       String
+  description String? @db.Text
+
+  type     TicketType     @default(TASK)
+  status   TicketStatus   @default(BACKLOG)
+  priority TicketPriority @default(MEDIUM)
+
+  projectId   String
+  featureId   String?
+  createdById String
+
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  feature    Feature? @relation(fields: [featureId], references: [id], onDelete: SetNull)
+  createdBy  User     @relation("TicketCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assigneeId String?
+
+  assignee User? @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  dueDate DateTime?
+
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  comments     Comment[]
+  attachments  Attachment[]
+  labels       TicketLabel[]
+  activities   ActivityLog[]
+  branches     TicketBranch[]
+  pullRequests VcsPullRequest[]
+
+  @@unique([projectId, ticketNumber])
+  @@index([assigneeId])
+  @@index([projectId, status])
+  @@index([projectId, priority])
+  @@index([featureId])
+  @@index([createdById])
+}
+
+model Comment {
+  id      String @id @default(uuid())
+  content String @db.Text
+
+  ticketId String
+  authorId String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ticketId, createdAt])
+  @@index([authorId])
+}
+
+model Label {
+  id    String  @id @default(uuid())
+  name  String
+  color String?
+
+  projectId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  tickets TicketLabel[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model TicketLabel {
+  id       String @id @default(uuid())
+  ticketId String
+  labelId  String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  label  Label  @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@unique([ticketId, labelId])
+  @@index([labelId])
+}
+
+model Attachment {
+  id       String @id @default(uuid())
+  filename String
+  mimeType String
+  size     Int
+  url      String
+
+  ticketId String
+  authorId String
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  uploadedAt DateTime @default(now())
+
+  @@index([ticketId])
+  @@index([authorId])
+}
+
+// --------------------------------
+// ACTIVITY LOGS (TIMELINE)
+// --------------------------------
+
+model ActivityLog {
+  id String @id @default(uuid())
+
+  action  String
+  details Json?
+
+  projectId String
+  ticketId  String?
+  userId    String?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ticket  Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([ticketId, createdAt])
+  @@index([userId])
+}
+
+model VcsConnection {
+  id          String      @id @default(uuid())
+  provider    VcsProvider
+  ownerUserId String
+
+  externalAccountId String
+  accountLogin      String
+  installationId    String?
+
+  accessTokenEncrypted  String?   @db.Text
+  refreshTokenEncrypted String?   @db.Text
+  tokenExpiresAt        DateTime?
+
+  owner User @relation("VcsConnectionOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  repositories  VcsRepository[]
+  webhookEvents VcsWebhookEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([ownerUserId, provider, externalAccountId])
+  @@index([provider, externalAccountId])
+}
+
+model VcsRepository {
+  id           String @id @default(uuid())
+  projectId    String
+  connectionId String
+
+  externalRepoId String
+  name           String
+  fullName       String
+  htmlUrl        String  @db.Text
+  defaultBranch  String?
+  isPrivate      Boolean @default(false)
+  isArchived     Boolean @default(false)
+
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  connection VcsConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+
+  branches      VcsBranch[]
+  pullRequests  VcsPullRequest[]
+  webhookEvents VcsWebhookEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([connectionId, externalRepoId])
+  @@index([projectId])
+}
+
+model VcsBranch {
+  id           String @id @default(uuid())
+  repositoryId String
+
+  name          String
+  isDefault     Boolean @default(false)
+  isProtected   Boolean @default(false)
+  lastCommitSha String?
+
+  repository VcsRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  ticketLinks TicketBranch[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([repositoryId, name])
+  @@index([repositoryId])
+}
+
+model TicketBranch {
+  id       String @id @default(uuid())
+  ticketId String
+  branchId String
+
+  ticket Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  branch VcsBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([ticketId, branchId])
+  @@index([branchId])
+}
+
+model VcsPullRequest {
+  id           String  @id @default(uuid())
+  repositoryId String
+  ticketId     String?
+
+  externalPrId String
+  number       Int
+  title        String
+  description  String? @db.Text
+  url          String  @db.Text
+
+  sourceBranch String
+  targetBranch String
+
+  state       PullRequestState @default(OPEN)
+  authorLogin String?
+  mergedAt    DateTime?
+
+  repository VcsRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  ticket     Ticket?       @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  reviews VcsReview[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([repositoryId, externalPrId])
+  @@unique([repositoryId, number])
+  @@index([ticketId])
+  @@index([repositoryId, state])
+}
+
+model VcsReview {
+  id             String  @id @default(uuid())
+  pullRequestId  String
+  reviewerUserId String?
+
+  externalReviewerLogin String?
+  state                 ReviewState
+  body                  String?     @db.Text
+  submittedAt           DateTime?
+
+  pullRequest VcsPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  reviewer    User?          @relation("VcsReviewAuthor", fields: [reviewerUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([pullRequestId, state])
+  @@index([reviewerUserId])
+}
+
+model VcsWebhookEvent {
+  id           String  @id @default(uuid())
+  connectionId String
+  repositoryId String?
+
+  deliveryId String
+  eventType  String
+  payload    Json
+
+  status       WebhookProcessingStatus @default(RECEIVED)
+  processedAt  DateTime?
+  errorMessage String?                 @db.Text
+
+  connection VcsConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  repository VcsRepository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+
+  receivedAt DateTime @default(now())
+
+  @@unique([connectionId, deliveryId])
+  @@index([status, receivedAt])
+  @@index([repositoryId])
+}
+
+//notifications
+
+enum NotificationType {
+  TICKET_ASSIGNED
+  TICKET_UPDATED
+  COMMENT_ADDED
+  PROJECT_INVITATION
+  JOIN_REQUEST_UPDATED
+  PR_CREATED
+  PR_REVIEWED
+  PR_MERGED
+  SYSTEM
+}
+
+model Notification {
+  id      String           @id @default(uuid())
+  userId  String
+  type    NotificationType
+  title   String
+  message String?          @db.Text
+  link    String?          @db.Text
+  isRead  Boolean          @default(false)
+
+  metadata Json?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+}
+
+
+
+model AdminAuditLog {
+  id           String   @id @default(uuid())
+  actorId      String
+  targetUserId String
+  action       String
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  actor     User @relation("AdminAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+  targetUser User @relation("AdminAuditTarget", fields: [targetUserId], references: [id], onDelete: Restrict)
+
+  @@index([actorId, createdAt])
+  @@index([targetUserId, createdAt])
+}
