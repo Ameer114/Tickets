@@ -14,3 +14,4 @@ export * from "./admin.api";
 export * from "./github.api";
 export * from "./push.api";
 export * from "./analytics.api";
+export * from "./ai.api";
