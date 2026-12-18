@@ -3,15 +3,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  GitBranch,
   Loader2,
   MessageSquare,
   Paperclip,
   Send,
+  Sparkles,
   Tag,
   Trash2,
   X,
 } from "lucide-react";
+import { TicketGitHubSection } from "@/components/projects/TicketGitHubSection";
 import { useToast } from "@/components/providers/ToastProvider";
 import { TICKET_STATUS_LABEL } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -85,6 +86,7 @@ export function TicketDetailDrawer({
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [saving, setSaving] = useState(false);
+  const [autoAssigning, setAutoAssigning] = useState(false);
 
   // Comments & delete dialog
   const [newComment, setNewComment] = useState("");
@@ -179,6 +181,55 @@ export function TicketDetailDrawer({
     : false;
   const assigneeEditable = canChangeTicketAssignee(myRole);
   const deletable = canDeleteTickets(myRole);
+
+  const canAutoAssign =
+    Boolean(ticket) &&
+    !ticket?.assigneeId &&
+    assigneeEditable &&
+    ticket?.status !== "DONE" &&
+    ticket?.status !== "CANCELLED";
+
+  const latestAutoAssignActivity = activities.find(
+    (act) => act.action === "TICKET_AUTO_ASSIGNED"
+  );
+  const isAutoAssignedCurrent =
+    Boolean(ticket?.assigneeId) &&
+    Boolean(latestAutoAssignActivity) &&
+    (latestAutoAssignActivity?.details as { newAssigneeId?: string } | null)
+      ?.newAssigneeId === ticket?.assigneeId;
+
+  const handleAutoAssign = async () => {
+    if (!ticketId || autoAssigning) return;
+    setAutoAssigning(true);
+    try {
+      const res = await ticketApi.autoAssign(projectId, ticketId);
+      const devLabel =
+        res.selectedDeveloper.name ||
+        res.selectedDeveloper.email ||
+        "Developer";
+      toast({
+        title: `Assigned to: ${devLabel}`,
+        description: `Auto-assigned based on current workload (${res.selectedDeveloper.activeTicketCount} active tickets).`,
+        variant: "success",
+      });
+      await fetchAll(ticketId);
+      onUpdated();
+      window.dispatchEvent(new Event("notifications:refresh"));
+    } catch (err) {
+      toast({
+        title:
+          err instanceof ApiError && err.status === 409
+            ? "Ticket already assigned"
+            : "Auto-assign failed",
+        description: err instanceof ApiError ? err.message : undefined,
+        variant: "error",
+      });
+      await fetchAll(ticketId);
+      onUpdated();
+    } finally {
+      setAutoAssigning(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -463,9 +514,30 @@ export function TicketDetailDrawer({
                       options={memberOptions}
                       placeholder="Unassigned"
                       emptyText="No project members."
-                      disabled={!assigneeEditable}
+                      disabled={!assigneeEditable || autoAssigning}
                       clearable={assigneeEditable}
                     />
+                    {canAutoAssign && (
+                      <button
+                        type="button"
+                        disabled={autoAssigning}
+                        onClick={handleAutoAssign}
+                        className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:text-indigo-300"
+                      >
+                        {autoAssigning ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3 w-3" />
+                        )}
+                        {autoAssigning ? "Auto-assigning..." : "Auto-Assign"}
+                      </button>
+                    )}
+                    {ticket.assignee && isAutoAssignedCurrent && (
+                      <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        Auto-assigned based on current workload
+                      </p>
+                    )}
                     {!assigneeEditable && (
                       <p className="mt-1 text-[10px] text-[var(--text-muted)]">
                         Only Team Lead can change assignee
@@ -556,18 +628,20 @@ export function TicketDetailDrawer({
                 )}
               </div>
 
-              {/* VCS & Attachments Honest Backend Integration Notice */}
-              <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-5 sm:grid-cols-2">
-                <div className="rounded-lg border border-dashed border-[var(--border-subtle)] p-3 text-xs">
-                  <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                    <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                    Branches & Pull Requests
-                  </div>
-                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                    Prisma VCS models exist, but VCS read/sync API endpoints are
-                    not yet implemented on the backend.
-                  </p>
-                </div>
+              {/* GitHub Branch, Permissions, Pull Requests & Commits */}
+              <TicketGitHubSection
+                projectId={projectId}
+                ticket={ticket}
+                currentUserId={currentUser.id}
+                myRole={myRole}
+                onChanged={async () => {
+                  await fetchAll(ticket.id);
+                  onUpdated();
+                }}
+              />
+
+              {/* Attachments Honest Backend Integration Notice */}
+              <div className="border-t border-[var(--border-subtle)] pt-5">
                 <div className="rounded-lg border border-dashed border-[var(--border-subtle)] p-3 text-xs">
                   <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
                     <Paperclip className="h-3.5 w-3.5 text-[var(--text-muted)]" />

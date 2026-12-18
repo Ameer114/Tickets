@@ -34,6 +34,7 @@ import { useTheme } from "@/components/providers/ThemeProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { GlobalRoleBadge } from "@/components/ui/Badge";
 import {
+  analyticsApi,
   notificationApi,
   projectApi,
   ticketApi,
@@ -76,6 +77,7 @@ function formatSegment(seg: string): string {
     notifications: "Notifications",
     invitations: "Invitations",
     "join-requests": "Join Requests",
+    teacher: "Teacher Review",
     settings: "Settings",
     admin: "Administration",
     users: "User Management",
@@ -98,6 +100,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [profileOpen, setProfileOpen] = useState(false);
 
   const [unreadCount, setUnreadCount] = useState(0);
+  const [showTeacherNav, setShowTeacherNav] = useState(false);
+  const [teacherAtRiskCount, setTeacherAtRiskCount] = useState(0);
   const [recentNotifications, setRecentNotifications] = useState<
     NotificationItem[]
   >([]);
@@ -142,7 +146,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const triggerRefresh = () => {
       if (active) void loadUnread();
     };
-    Promise.resolve().then(triggerRefresh);
+    Promise.resolve().then(() => {
+      if (!active) return;
+      void loadUnread();
+      analyticsApi
+        .getTeacherAnalytics()
+        .then((res) => {
+          if (!active) return;
+          setShowTeacherNav(res.isGlobalTeacher || res.projects.length > 0);
+          setTeacherAtRiskCount(res.summary.atRiskStudents);
+        })
+        .catch(() => {});
+    });
     window.addEventListener("notifications:refresh", triggerRefresh);
     const timer = window.setInterval(loadUnread, 10000);
     return () => {
@@ -274,7 +289,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           {(!collapsed || isMobile) && (
             <span className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-              TrackFlow
+              Tickets
             </span>
           )}
         </Link>
@@ -346,6 +361,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+
+        {showTeacherNav && (
+          <nav className="space-y-1" aria-label="Supervision">
+            {(!collapsed || isMobile) && (
+              <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+                Supervision
+              </p>
+            )}
+            <Link
+              href="/teacher"
+              onClick={() => isMobile && setMobileNavOpen(false)}
+              title={collapsed && !isMobile ? "Teacher Review" : undefined}
+              className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition ${
+                pathname.startsWith("/teacher")
+                  ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <GraduationCap className="h-4 w-4 shrink-0" />
+              {(!collapsed || isMobile) && (
+                <span className="flex-1 truncate">Teacher Review</span>
+              )}
+              {teacherAtRiskCount > 0 && (!collapsed || isMobile) && (
+                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                  {teacherAtRiskCount}
+                </span>
+              )}
+            </Link>
+          </nav>
+        )}
 
         {adminAllowed && (
           <nav className="space-y-1" aria-label="Administration">

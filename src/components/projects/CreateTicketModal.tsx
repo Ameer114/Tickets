@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { GitBranch, Loader2 } from "lucide-react";
 import { useToast } from "@/components/providers/ToastProvider";
 import { DynamicSelect, type SelectOption } from "@/components/ui/DynamicSelect";
 import { Modal } from "@/components/ui/Modal";
@@ -22,6 +22,7 @@ type CreateTicketModalProps = {
   open: boolean;
   onClose: () => void;
   projectId: string;
+  githubSyncEnabled?: boolean;
   members: ProjectMember[];
   membersLoading: boolean;
   membersError: string | null;
@@ -36,6 +37,7 @@ export function CreateTicketModal({
   open,
   onClose,
   projectId,
+  githubSyncEnabled = false,
   members,
   membersLoading,
   membersError,
@@ -54,8 +56,16 @@ export function CreateTicketModal({
   const [assigneeId, setAssigneeId] = useState("");
   const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState("");
+  const [createGitBranch, setCreateGitBranch] = useState(githubSyncEnabled);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    Promise.resolve().then(() => {
+      setCreateGitBranch(githubSyncEnabled);
+    });
+  }, [open, githubSyncEnabled]);
 
   const memberOptions: SelectOption[] = useMemo(
     () =>
@@ -96,6 +106,7 @@ export function CreateTicketModal({
         featureId: featureId || null,
         assigneeId: assigneeId || null,
         dueDate: dueDate || null,
+        githubBranchEnabled: githubSyncEnabled ? createGitBranch : false,
       });
 
       if (selectedLabelIds.length > 0) {
@@ -119,6 +130,7 @@ export function CreateTicketModal({
       setAssigneeId("");
       setSelectedLabelIds([]);
       setDueDate("");
+      setCreateGitBranch(githubSyncEnabled);
       onCreated();
       window.dispatchEvent(new Event("notifications:refresh"));
       onClose();
@@ -261,6 +273,48 @@ export function CreateTicketModal({
             emptyText="No features created for this project yet."
             clearable
           />
+        </div>
+
+        {/* Create GitHub Branch Toggle */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+              <div>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Create Git Branch
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  {!githubSyncEnabled
+                    ? "Project GitHub Sync is off — enable Sync with GitHub in Project Settings to create branches."
+                    : createGitBranch
+                      ? "Automatically creates a ticket branch on GitHub when this ticket is created."
+                      : "Off — this ticket will not create a GitHub branch."}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              disabled={!githubSyncEnabled}
+              aria-checked={githubSyncEnabled && createGitBranch}
+              aria-label="Create Git Branch"
+              onClick={() => setCreateGitBranch((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:ring-2 focus:ring-indigo-500/40 focus:outline-none disabled:cursor-not-allowed disabled:opacity-45 ${
+                githubSyncEnabled && createGitBranch
+                  ? "cursor-pointer bg-indigo-600"
+                  : "cursor-pointer bg-zinc-400/50 dark:bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  githubSyncEnabled && createGitBranch
+                    ? "translate-x-6"
+                    : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div>

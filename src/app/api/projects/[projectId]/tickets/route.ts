@@ -5,6 +5,10 @@ import {
   createTicket,
   getProjectTickets,
 } from "@/services/ticket.service";
+import {
+  provisionTicketBranch,
+  syncTicketBranchPermissions,
+} from "@/services/github-provisioning.service";
 
 type Context = {
   params: Promise<{ projectId: string }>;
@@ -45,10 +49,43 @@ export const POST = withAuth(
       );
     }
 
+    let githubBranch: unknown = null;
+    let githubPermission: unknown = null;
+    if (result.ticket.githubBranchEnabled) {
+      try {
+        githubBranch = await provisionTicketBranch({
+          projectId,
+          ticketId: result.ticket.id,
+          actorUserId: user.id,
+        });
+        if (result.ticket.assigneeId) {
+          githubPermission = await syncTicketBranchPermissions({
+            projectId,
+            ticketId: result.ticket.id,
+            previousAssigneeId: null,
+            newAssigneeId: result.ticket.assigneeId,
+            actorUserId: user.id,
+          });
+        }
+      } catch (ghError) {
+        console.error("Ticket GitHub branch provisioning error:", ghError);
+        githubBranch = {
+          status: "FAILED",
+          error: "Branch provisioning failed. You can retry from ticket details.",
+        };
+      }
+    } else {
+      githubBranch = { skipped: true, disabled: true };
+    }
+
     return NextResponse.json(
       {
         message: "Ticket created successfully.",
         ticket: result.ticket,
+        github: {
+          branch: githubBranch,
+          permission: githubPermission,
+        },
       },
       { status: 201 }
     );

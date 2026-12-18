@@ -3,6 +3,9 @@
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
+import { AssistantPanel } from "@/components/ai-assistant/assistant-panel";
+import { AssistantProvider } from "@/components/ai-assistant/assistant-provider";
+import { AssistantTrigger } from "@/components/ai-assistant/assistant-trigger";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 
@@ -43,5 +46,11 @@ export default function ProtectedAppLayout({
     );
   }
 
-  return <AppShell>{children}</AppShell>;
+  return (
+    <AssistantProvider>
+      <AppShell>{children}</AppShell>
+      <AssistantTrigger />
+      <AssistantPanel />
+    </AssistantProvider>
+  );
 }

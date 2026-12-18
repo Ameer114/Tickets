@@ -1,63 +1,37 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { FolderKanban, Info } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  FolderGit2,
+  FolderKanban,
+  Search,
+  Users,
+} from "lucide-react";
 import { AdminGuard } from "@/components/admin/AdminGuard";
-import { ProjectRoleBadge } from "@/components/ui/Badge";
+import { ProjectStatusBadge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { adminApi, type ProjectRole } from "@/lib/api";
+import { analyticsApi, type AdminProjectProgressItem } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 
-type ObservedProject = {
-  id: string;
-  name: string;
-  projectKey: string;
-  members: Array<{
-    userId: string;
-    name: string | null;
-    email: string | null;
-    role: ProjectRole;
-  }>;
-};
-
 export default function AdminProjectsPage() {
-  const [projects, setProjects] = useState<ObservedProject[]>([]);
+  const [projects, setProjects] = useState<AdminProjectProgressItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
-  const loadObservedProjects = useCallback(async () => {
-    setLoading(true);
+  const loadProjects = useCallback(async () => {
     setError(null);
     try {
-      const res = await adminApi.listUsers();
-      const map = new Map<string, ObservedProject>();
-
-      res.users.forEach((u) => {
-        u.memberships.forEach((m) => {
-          const existing = map.get(m.project.id) ?? {
-            id: m.project.id,
-            name: m.project.name,
-            projectKey: m.project.projectKey,
-            members: [],
-          };
-          existing.members.push({
-            userId: u.id,
-            name: u.name,
-            email: u.email,
-            role: m.role,
-          });
-          map.set(m.project.id, existing);
-        });
-      });
-
-      setProjects(Array.from(map.values()));
+      const res = await analyticsApi.getAdminAnalytics();
+      setProjects(res.projectProgress);
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Failed to load project administration data."
+          : "Failed to load platform project analytics."
       );
     } finally {
       setLoading(false);
@@ -67,84 +41,148 @@ export default function AdminProjectsPage() {
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadObservedProjects();
+      if (active) void loadProjects();
     });
     return () => {
       active = false;
     };
-  }, [loadObservedProjects]);
+  }, [loadProjects]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.projectKey.toLowerCase().includes(q) ||
+        p.creatorName.toLowerCase().includes(q)
+    );
+  }, [projects, search]);
 
   return (
     <AdminGuard>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Project Administration
-          </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Projects and member rosters derived from registered user
-            memberships.
-          </p>
-        </div>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+              Platform Projects & Progress
+            </h1>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              Complete platform-wide visibility into project completion, team size, GitHub repo provisioning, and overdue risk.
+            </p>
+          </div>
 
-        <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs text-[var(--text-secondary)] dark:border-indigo-900/60 dark:bg-indigo-950/20">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-          <p>
-            A dedicated platform-wide project administration API (
-            <span className="font-mono">GET /api/admin/projects</span> or status
-            override) is not yet implemented on the backend. This read-only view
-            accurately aggregates project memberships returned by{" "}
-            <span className="font-mono">GET /api/admin/users</span> without
-            fabricating actions.
-          </p>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search key, name, owner..."
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 pr-3 pl-9 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
         </div>
 
         {loading ? (
-          <TableSkeleton rows={5} />
+          <TableSkeleton rows={6} />
         ) : error ? (
-          <ErrorState message={error} onRetry={loadObservedProjects} />
-        ) : projects.length === 0 ? (
+          <ErrorState
+            message={error}
+            onRetry={() => {
+              setLoading(true);
+              void loadProjects();
+            }}
+          />
+        ) : filtered.length === 0 ? (
           <EmptyState
             icon={FolderKanban}
-            title="No project memberships found"
-            description="Projects with at least one member will appear here."
+            title="No projects found"
+            description="No projects match your current filter."
           />
         ) : (
-          <div className="space-y-3">
-            {projects.map((p) => (
-              <div
-                key={p.id}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                      {p.projectKey}
-                    </span>
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                      {p.name}
-                    </h2>
-                  </div>
-                  <span className="text-xs text-[var(--text-muted)]">
-                    {p.members.length} members
-                  </span>
-                </div>
-
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {p.members.map((m) => (
-                    <div
-                      key={m.userId}
-                      className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs"
-                    >
-                      <span className="font-medium text-[var(--text-primary)]">
-                        {m.name || m.email}
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Project</th>
+                  <th className="px-4 py-3 font-semibold">Creator</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Members</th>
+                  <th className="px-4 py-3 font-semibold">GitHub</th>
+                  <th className="px-4 py-3 font-semibold">Overdue</th>
+                  <th className="px-4 py-3 font-semibold">Completion</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {filtered.map((p) => (
+                  <tr key={p.id} className="hover:bg-[var(--bg-subtle)]/40">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                          {p.projectKey}
+                        </span>
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {p.name}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-[var(--text-secondary)]">
+                      {p.creatorName}
+                    </td>
+                    <td className="px-4 py-3">
+                      <ProjectStatusBadge status={p.status} />
+                    </td>
+                    <td className="px-4 py-3 text-[var(--text-secondary)]">
+                      <span className="inline-flex items-center gap-1">
+                        <Users className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        {p.memberCount}
                       </span>
-                      <ProjectRoleBadge role={m.role} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+                    </td>
+                    <td className="px-4 py-3">
+                      {!p.githubSyncEnabled ? (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          Sync off
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--text-primary)]">
+                          <FolderGit2 className="h-3.5 w-3.5 text-indigo-500" />
+                          {p.githubRepoFullName || p.githubRepoStatus || "Pending"}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {p.overdueTickets > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-600 dark:text-red-400">
+                          <AlertTriangle className="h-3 w-3" />
+                          {p.overdueTickets}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--text-muted)]">0</span>
+                      )}
+                    </td>
+                    <td className="min-w-[160px] px-4 py-3">
+                      <div className="space-y-1">
+                        <div className="flex justify-between font-mono text-[11px]">
+                          <span>
+                            {p.doneTickets}/{p.totalTickets}
+                          </span>
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {p.completionRate}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                          <div
+                            className="h-full rounded-full bg-emerald-500"
+                            style={{ width: `${p.completionRate}%` }}
+                          />
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

@@ -126,11 +126,17 @@ export default function DashboardPage() {
     const open = tickets.filter(
       (t) => t.status !== "DONE" && t.status !== "CANCELLED"
     );
+    const inProgress = tickets.filter(
+      (t) => t.assigneeId === user?.id && t.status === "IN_PROGRESS"
+    );
+    const inReview = tickets.filter((t) => t.status === "IN_REVIEW");
     const completed = tickets.filter((t) => t.status === "DONE");
     return {
       totalProjects: projects.length,
       assignedCount: assigned.length,
       openCount: open.length,
+      inProgressCount: inProgress.length,
+      inReviewCount: inReview.length,
       completedCount: completed.length,
     };
   }, [projects.length, tickets, user?.id]);
@@ -205,6 +211,42 @@ export default function DashboardPage() {
           <Plus className="h-4 w-4" />
           New Project
         </button>
+      </div>
+
+      {/* Quick Mobile / Developer Navigation Strip */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <Link
+          href="/tasks"
+          className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-indigo-500/40"
+        >
+          <span>My Tasks</span>
+          <span className="rounded-md bg-indigo-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+            {metrics.assignedCount}
+          </span>
+        </Link>
+        <Link
+          href="/available-tasks"
+          className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-indigo-500/40"
+        >
+          <span>Available Tickets</span>
+          <ArrowRight className="h-3.5 w-3.5 text-indigo-500" />
+        </Link>
+        <Link
+          href="/tasks?status=IN_REVIEW"
+          className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-indigo-500/40"
+        >
+          <span>Pending Reviews</span>
+          <span className="rounded-md bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+            {metrics.inReviewCount}
+          </span>
+        </Link>
+        <Link
+          href="/settings?tab=integrations"
+          className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-indigo-500/40"
+        >
+          <span>GitHub Link</span>
+          <ArrowRight className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+        </Link>
       </div>
 
       {/* KPI Cards */}

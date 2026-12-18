@@ -24,6 +24,28 @@ export type TicketStatus =
 
 export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 
+export type ProvisioningStatus =
+  | "NOT_CONFIGURED"
+  | "PENDING"
+  | "ACTIVE"
+  | "FAILED"
+  | "REVOKED";
+
+export type VcsConnectionStatus =
+  | "CONNECTED"
+  | "DISCONNECTED"
+  | "EXPIRED"
+  | "ERROR";
+
+export type PullRequestState = "OPEN" | "CLOSED" | "MERGED";
+
+export type ReviewState =
+  | "PENDING"
+  | "COMMENTED"
+  | "APPROVED"
+  | "CHANGES_REQUESTED"
+  | "DISMISSED";
+
 export type NotificationType =
   | "TICKET_ASSIGNED"
   | "TICKET_UPDATED"
@@ -33,6 +55,14 @@ export type NotificationType =
   | "PR_CREATED"
   | "PR_REVIEWED"
   | "PR_MERGED"
+  | "REPO_PROVISIONED"
+  | "REPO_PROVISIONING_FAILED"
+  | "BRANCH_PROVISIONED"
+  | "BRANCH_PROVISIONING_FAILED"
+  | "BRANCH_ACCESS_GRANTED"
+  | "BRANCH_ACCESS_FAILED"
+  | "BRANCH_ACCESS_REVOKED"
+  | "TICKET_COMPLETED"
   | "SYSTEM";
 
 export const GLOBAL_ROLES: readonly GlobalRole[] = [
@@ -98,6 +128,7 @@ export type Project = {
   status: ProjectStatus;
   createdById: string;
   ticketCounter: number;
+  githubSyncEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -107,6 +138,8 @@ export type ProjectMember = {
   userId: string;
   role: ProjectRole;
   joinedAt: string;
+  activeTicketCount?: number;
+  workloadLevel?: "Low" | "Medium" | "High";
   user: UserSummary;
 };
 
@@ -150,6 +183,7 @@ export type Ticket = {
   createdById: string;
   assigneeId: string | null;
   dueDate: string | null;
+  githubBranchEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
   createdBy?: UserSummary;

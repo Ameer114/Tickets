@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Calendar, Layers } from "lucide-react";
+import { Calendar, Layers, Loader2, Sparkles } from "lucide-react";
 import { useToast } from "@/components/providers/ToastProvider";
 import {
   PriorityBadge,
@@ -18,7 +18,7 @@ import {
   type TicketStatus,
 } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
-import { canEditTicket } from "@/lib/permissions";
+import { canChangeTicketAssignee, canEditTicket } from "@/lib/permissions";
 
 type KanbanBoardProps = {
   projectId: string;
@@ -44,6 +44,43 @@ export function KanbanBoard({
   const [dropTargetStatus, setDropTargetStatus] = useState<TicketStatus | null>(
     null
   );
+  const [autoAssigningId, setAutoAssigningId] = useState<string | null>(null);
+  const canAutoAssign = canChangeTicketAssignee(myRole);
+
+  const handleAutoAssignCard = async (
+    e: React.MouseEvent,
+    ticket: Ticket
+  ) => {
+    e.stopPropagation();
+    if (autoAssigningId) return;
+    setAutoAssigningId(ticket.id);
+    try {
+      const res = await ticketApi.autoAssign(projectId, ticket.id);
+      const devLabel =
+        res.selectedDeveloper.name ||
+        res.selectedDeveloper.email ||
+        "Developer";
+      toast({
+        title: `Assigned to: ${devLabel}`,
+        description: `${ticket.key} auto-assigned based on current workload.`,
+        variant: "success",
+      });
+      onStatusUpdated();
+      window.dispatchEvent(new Event("notifications:refresh"));
+    } catch (err) {
+      toast({
+        title:
+          err instanceof ApiError && err.status === 409
+            ? "Ticket already assigned"
+            : "Auto-assign failed",
+        description: err instanceof ApiError ? err.message : undefined,
+        variant: "error",
+      });
+      onStatusUpdated();
+    } finally {
+      setAutoAssigningId(null);
+    }
+  };
 
   const handleDrop = async (targetStatus: TicketStatus) => {
     const ticketId = draggingId;
@@ -177,12 +214,32 @@ export function KanbanBoard({
                         </div>
                       )}
 
-                      <div className="mt-3 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-muted)]">
-                        <span className="truncate">
-                          {ticket.assignee
-                            ? ticket.assignee.name || ticket.assignee.email
-                            : "Unassigned"}
-                        </span>
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-muted)]">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate">
+                            {ticket.assignee
+                              ? ticket.assignee.name || ticket.assignee.email
+                              : "Unassigned"}
+                          </span>
+                          {!ticket.assigneeId &&
+                            canAutoAssign &&
+                            ticket.status !== "DONE" &&
+                            ticket.status !== "CANCELLED" && (
+                              <button
+                                type="button"
+                                disabled={Boolean(autoAssigningId)}
+                                onClick={(e) => handleAutoAssignCard(e, ticket)}
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-500/20 disabled:opacity-50 dark:text-indigo-400"
+                              >
+                                {autoAssigningId === ticket.id ? (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                ) : (
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                )}
+                                Auto-Assign
+                              </button>
+                            )}
+                        </div>
                         {ticket.dueDate && (
                           <span className="inline-flex shrink-0 items-center gap-1">
                             <Calendar className="h-3 w-3" />

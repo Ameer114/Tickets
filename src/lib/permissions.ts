@@ -88,5 +88,5 @@ export function canManageComment(
 export function canClaimAvailableTickets(
   projectRole?: ProjectRole | null
 ): boolean {
-  return projectRole === "DEVELOPER";
+  return Boolean(projectRole);
 }
