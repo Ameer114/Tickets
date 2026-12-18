@@ -289,7 +289,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           {(!collapsed || isMobile) && (
             <span className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-              TrackFlow
+              Tickets
             </span>
           )}
         </Link>

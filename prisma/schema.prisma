@@ -163,6 +163,12 @@ model User {
   pushSubscriptions    PushSubscription[]
   aiConversations      AiConversation[]
   aiApprovals          AiApprovalRequest[]
+  telegramConnection   TelegramConnection?
+  telegramLinkTokens   TelegramLinkToken[]
+  oauthAuthorizationCodes OAuthAuthorizationCode[]
+  oauthAccessTokens       OAuthAccessToken[]
+  oauthRefreshTokens      OAuthRefreshToken[]
+  oauthConsents           OAuthConsent[]
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
 }
@@ -897,4 +903,163 @@ model AiCheckpointWrite {
   checkpoint AiCheckpoint @relation(fields: [threadId, checkpointNs, checkpointId], references: [threadId, checkpointNs, checkpointId], onDelete: Cascade)
 
   @@id([threadId, checkpointNs, checkpointId, taskId, idx])
+}
+
+// --------------------------------
+// REMOTE MCP OAUTH 2.1 MODELS
+// --------------------------------
+
+model OAuthClient {
+  id                      String   @id @default(uuid())
+  clientId                String   @unique
+  clientSecretHash        String?
+  clientName              String
+  clientUri               String?  @db.Text
+  redirectUris            String[]
+  grantTypes              String[]
+  responseTypes           String[]
+  tokenEndpointAuthMethod String   @default("none")
+  scopes                  String[]
+  isCimd                  Boolean  @default(false)
+  metadataJson            Json?
+
+  authorizationCodes OAuthAuthorizationCode[]
+  accessTokens       OAuthAccessToken[]
+  refreshTokens      OAuthRefreshToken[]
+  consents           OAuthConsent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model OAuthAuthorizationCode {
+  id                  String    @id @default(uuid())
+  codeHash            String    @unique
+  clientId            String
+  userId              String
+  redirectUri         String    @db.Text
+  codeChallenge       String
+  codeChallengeMethod String    @default("S256")
+  scopes              String[]
+  resource            String?   @db.Text
+  state               String?   @db.Text
+  expiresAt           DateTime
+  consumedAt          DateTime?
+
+  client OAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([clientId])
+  @@index([expiresAt])
+}
+
+model OAuthAccessToken {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique
+  userId     String
+  clientId   String
+  scopes     String[]
+  resource   String?   @db.Text
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastUsedAt DateTime?
+
+  client OAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, clientId])
+  @@index([expiresAt])
+}
+
+model OAuthRefreshToken {
+  id                String    @id @default(uuid())
+  tokenHash         String    @unique
+  familyId          String
+  userId            String
+  clientId          String
+  scopes            String[]
+  resource          String?   @db.Text
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?
+
+  client OAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, clientId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model OAuthConsent {
+  id        String    @id @default(uuid())
+  userId    String
+  clientId  String
+  scopes    String[]
+  grantedAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  client OAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, clientId])
+  @@index([userId])
+}
+
+// --------------------------------
+// TELEGRAM BOT INTEGRATION (MVP)
+// --------------------------------
+
+model TelegramConnection {
+  id                   String    @id @default(uuid())
+  userId               String    @unique
+  telegramUserId       String    @unique
+  telegramChatId       String
+  telegramUsername     String?
+  firstName            String?
+  lastName             String?
+  notificationsEnabled Boolean   @default(true)
+  isActive             Boolean   @default(true)
+  linkedAt             DateTime  @default(now())
+  lastInteractionAt    DateTime?
+  lastError            String?   @db.Text
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([telegramUserId, isActive])
+}
+
+model TelegramLinkToken {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique
+  userId     String
+  expiresAt  DateTime
+  consumedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model TelegramProcessedUpdate {
+  updateId       String   @id
+  chatId         String?
+  telegramUserId String?
+  processedAt    DateTime @default(now())
+
+  @@index([processedAt])
 }

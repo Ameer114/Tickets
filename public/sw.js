@@ -73,7 +73,7 @@ self.addEventListener("fetch", (event) => {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>TrackFlow · Offline</title>
+  <title>Tickets · Offline</title>
   <style>
     body{font-family:system-ui,-apple-system,sans-serif;background:#09090b;color:#f4f4f5;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}
     .card{max-width:420px;border:1px solid #27272a;border-radius:14px;padding:24px;background:#18181b;}
@@ -102,7 +102,7 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("push", (event) => {
   if (!event.data) return;
-  let data = { title: "TrackFlow Notification", body: "", url: "/" };
+  let data = { title: "Tickets Notification", body: "", url: "/" };
   try {
     data = Object.assign(data, event.data.json());
   } catch {

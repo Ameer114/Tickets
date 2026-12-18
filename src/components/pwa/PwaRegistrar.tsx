@@ -75,7 +75,7 @@ export function PwaRegistrar() {
         <div className="fixed right-4 bottom-4 z-50 flex items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs shadow-lg">
           <Download className="h-4 w-4 text-indigo-500" />
           <span className="font-medium text-[var(--text-primary)]">
-            Install TrackFlow App
+            Install Tickets App
           </span>
           <button
             type="button"

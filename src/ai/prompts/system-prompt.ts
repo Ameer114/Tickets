@@ -5,7 +5,7 @@ export function buildAgentSystemPrompt(ctx: AgentContext): string {
     ? `${ctx.userName} (${ctx.userEmail ?? "no-email"})`
     : ctx.userEmail ?? ctx.userId;
 
-  return `You are TrackFlow AI, the intelligent project management assistant integrated inside this Jira-like collaborative project, ticket, workload, and GitHub workflow platform.
+  return `You are Tickets AI, the intelligent project management assistant integrated inside this Jira-like collaborative project, ticket, workload, and GitHub workflow platform.
 
 AUTHENTICATED USER CONTEXT:
 - Identity: ${identityLabel}

@@ -6,7 +6,10 @@ import {
     selectLeastBusyDeveloper,
     type DeveloperWorkloadCandidate,
 } from "@/lib/auto-assign";
-import { createNotification } from "@/services/notification.service";
+import {
+    createNotification,
+    dispatchExternalNotifications,
+} from "@/services/notification.service";
 
 const TICKET_TYPES = ["TASK", "BUG", "STORY"] as const;
 const TICKET_STATUSES = [
@@ -243,6 +246,18 @@ export const createTicket = async (
         return created;
     });
 
+    if (ticket.assigneeId && ticket.assigneeId !== userId) {
+        dispatchExternalNotifications([
+            {
+                userId: ticket.assigneeId,
+                type: "TICKET_ASSIGNED",
+                title: "Ticket assigned to you",
+                message: `You were assigned ${ticket.key}: ${ticket.title}.`,
+                link: `/projects/${projectId}/tickets/${ticket.id}`,
+            },
+        ]);
+    }
+
     return { ticket };
 };
 
@@ -358,6 +373,23 @@ export const updateTicket = async (
         return updated;
     });
 
+    if (
+        data.assigneeId !== undefined &&
+        ticket.assigneeId &&
+        ticket.assigneeId !== existingTicket.assigneeId &&
+        ticket.assigneeId !== userId
+    ) {
+        dispatchExternalNotifications([
+            {
+                userId: ticket.assigneeId,
+                type: "TICKET_ASSIGNED",
+                title: "Ticket assigned to you",
+                message: `You were assigned ${ticket.key}: ${ticket.title}.`,
+                link: `/projects/${projectId}/tickets/${ticket.id}`,
+            },
+        ]);
+    }
+
     return {
         ticket,
         previousAssigneeId: existingTicket.assigneeId,
@@ -450,7 +482,7 @@ export const claimTicket = async (
     ticketId: string,
     userId: string
 ) => {
-    return await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
         // 1. Verify project membership (any member role can claim unassigned tickets)
         const membership = await tx.projectMember.findUnique({
             where: {
@@ -558,10 +590,33 @@ export const claimTicket = async (
         }
 
         return {
-            success: true,
+            success: true as const,
             ticket: updatedTicket,
+            notifyCreatorId: ticket.createdById !== userId ? ticket.createdById : null,
+            ticketKey: ticket.key,
         };
     });
+
+    if ("error" in outcome) {
+        return outcome;
+    }
+
+    if (outcome.notifyCreatorId && outcome.ticket) {
+        dispatchExternalNotifications([
+            {
+                userId: outcome.notifyCreatorId,
+                type: "TICKET_ASSIGNED",
+                title: "Ticket assigned",
+                message: `${outcome.ticketKey} has been picked by a developer.`,
+                link: `/projects/${projectId}/tickets/${ticketId}`,
+            },
+        ]);
+    }
+
+    return {
+        success: true,
+        ticket: outcome.ticket,
+    };
 };
 
 // Release an assigned ticket back to the available queue

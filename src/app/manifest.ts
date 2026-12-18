@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "TrackFlow · Project & Ticket Platform",
-    short_name: "TrackFlow",
+    name: "Tickets · Project & Ticket Platform",
+    short_name: "Tickets",
     description:
       "Collaborative Jira-style project management with automated GitHub repositories, branches, and mobile ticket claiming.",
     start_url: "/",

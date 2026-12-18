@@ -168,7 +168,7 @@ export function CreateProjectModal({
                 <p className="text-[11px] text-[var(--text-secondary)]">
                   {githubSyncEnabled
                     ? "Creates a GitHub repo and auto-provisions ticket branches & push access."
-                    : "Off — runs purely in TrackFlow without creating GitHub repos or branches."}
+                    : "Off — runs purely in Tickets without creating GitHub repos or branches."}
                 </p>
               </div>
             </div>

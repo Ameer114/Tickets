@@ -39,7 +39,7 @@ export default function RegisterPage() {
       await register(name, email, password);
       toast({
         title: "Account created",
-        description: "Welcome to TrackFlow.",
+        description: "Welcome to Tickets.",
         variant: "success",
       });
       router.replace("/");
@@ -85,7 +85,7 @@ export default function RegisterPage() {
             <Kanban className="h-5 w-5" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Create your TrackFlow account
+            Create your Tickets account
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
             Start collaborating with your team in seconds

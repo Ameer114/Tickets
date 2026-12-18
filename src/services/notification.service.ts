@@ -2,14 +2,37 @@
 import { prisma } from "@/lib/prisma";
 import type { NotificationType } from "@/generated/prisma/client";
 import { sendWebPushToUsers } from "@/services/push.service";
+import { sendTelegramTicketNotifications } from "@/services/telegram.service";
 
-type CreateNotificationInput = {
+export type CreateNotificationInput = {
   userId: string;
   type: NotificationType;
   title: string;
   message?: string;
   link?: string;
   metadata?: Record<string, unknown>;
+};
+
+export const dispatchExternalNotifications = (
+  notifications: CreateNotificationInput[]
+) => {
+  if (notifications.length === 0) return;
+
+  for (const notification of notifications) {
+    void sendWebPushToUsers([notification.userId], {
+      title: notification.title,
+      body: notification.message,
+      url: notification.link,
+      tag: notification.type,
+    });
+  }
+
+  void sendTelegramTicketNotifications(notifications).catch((err) => {
+    console.error(
+      "[Telegram Notification Dispatch] Error:",
+      err instanceof Error ? err.message : "Unknown error"
+    );
+  });
 };
 
 // Create one notification
@@ -29,12 +52,7 @@ export const createNotification = async (
     },
   });
 
-  void sendWebPushToUsers([data.userId], {
-    title: data.title,
-    body: data.message,
-    url: data.link,
-    tag: data.type,
-  });
+  dispatchExternalNotifications([data]);
 
   return created;
 };
@@ -58,15 +76,7 @@ export const createNotifications = async (
     })),
   });
 
-  // Group push notifications by user safely
-  for (const notification of notifications) {
-    void sendWebPushToUsers([notification.userId], {
-      title: notification.title,
-      body: notification.message,
-      url: notification.link,
-      tag: notification.type,
-    });
-  }
+  dispatchExternalNotifications(notifications);
 
   return result;
 };

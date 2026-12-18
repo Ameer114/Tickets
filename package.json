@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint"
   },
@@ -12,6 +12,7 @@
     "@langchain/core": "^1.5.4",
     "@langchain/groq": "^1.3.3",
     "@langchain/langgraph": "^1.7.7",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@neon/config": "^1.10.1",
     "@neon/env": "^1.6.9",
     "@prisma/adapter-pg": "^7.10.1",

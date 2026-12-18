@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Kanban, Loader2, Moon, Sun } from "lucide-react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useTheme } from "@/components/providers/ThemeProvider";
@@ -10,8 +10,19 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { authApi } from "@/lib/api";
 import { ApiError } from "@/lib/api-client";
 
-export default function LoginPage() {
+function safeInternalPath(raw: string | null): string {
+  if (!raw) return "/";
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return "/";
+  }
+  return trimmed;
+}
+
+function LoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnTo = safeInternalPath(searchParams.get("returnTo"));
   const { user, loading: authLoading, login } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
@@ -24,9 +35,9 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!authLoading && user) {
-      router.replace("/");
+      router.replace(returnTo);
     }
-  }, [authLoading, user, router]);
+  }, [authLoading, user, router, returnTo]);
 
   useEffect(() => {
     let active = true;
@@ -50,7 +61,7 @@ export default function LoginPage() {
     try {
       await login(email, password);
       toast({ title: "Signed in", variant: "success" });
-      router.replace("/");
+      router.replace(returnTo);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -103,7 +114,7 @@ export default function LoginPage() {
             <Kanban className="h-5 w-5" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Sign in to TrackFlow
+            Sign in to Tickets
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
             Collaborative project, sprint, and ticket management
@@ -181,5 +192,19 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)]">
+          <Loader2 className="h-6 w-6 animate-spin text-indigo-600" />
+        </div>
+      }
+    >
+      <LoginPageContent />
+    </Suspense>
   );
 }

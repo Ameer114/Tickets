@@ -13,6 +13,7 @@ import {
   Link2Off,
   Loader2,
   Moon,
+  PlugZap,
   RefreshCw,
   Settings2,
   ShieldCheck,
@@ -26,6 +27,8 @@ import { useTheme } from "@/components/providers/ThemeProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { GlobalRoleBadge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ConnectedAppsSection } from "@/components/settings/ConnectedAppsSection";
+import { TelegramIntegrationSection } from "@/components/settings/TelegramIntegrationSection";
 import {
   githubApi,
   pushApi,
@@ -40,6 +43,7 @@ type SettingsTab =
   | "profile"
   | "notifications"
   | "integrations"
+  | "connected-apps"
   | "github";
 
 function urlBase64ToUint8Array(base64String: string) {
@@ -64,8 +68,8 @@ function SettingsContent() {
 
   const requestedTab = searchParams.get("tab") as SettingsTab | null;
   const validTabs: SettingsTab[] = isPlatformAdmin
-    ? ["general", "account", "profile", "notifications", "integrations", "github"]
-    : ["general", "account", "profile", "notifications", "integrations"];
+    ? ["general", "account", "profile", "notifications", "integrations", "connected-apps", "github"]
+    : ["general", "account", "profile", "notifications", "integrations", "connected-apps"];
 
   const activeTab: SettingsTab =
     requestedTab && validTabs.includes(requestedTab) ? requestedTab : "general";
@@ -524,6 +528,7 @@ function SettingsContent() {
     { id: "profile", label: "Profile", icon: UserIcon },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "integrations", label: "Integrations", icon: FolderGit2 },
+    { id: "connected-apps", label: "Connected Apps", icon: PlugZap },
     ...(isPlatformAdmin
       ? [{ id: "github" as const, label: "GitHub (Admin)", icon: ShieldCheck }]
       : []),
@@ -735,6 +740,7 @@ function SettingsContent() {
 
           {/* DEVELOPER INTEGRATIONS */}
           {activeTab === "integrations" && (
+            <div className="space-y-5">
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -831,7 +837,7 @@ function SettingsContent() {
                               1-Click GitHub OAuth
                             </p>
                             <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                              Authorize TrackFlow to create repos & manage ticket branches under your GitHub account.
+                              Authorize Tickets to create repos & manage ticket branches under your GitHub account.
                             </p>
                           </div>
                           <a
@@ -894,7 +900,13 @@ function SettingsContent() {
                 </>
               )}
             </div>
+
+            <TelegramIntegrationSection />
+            </div>
           )}
+
+          {/* CONNECTED MCP APPLICATIONS */}
+          {activeTab === "connected-apps" && <ConnectedAppsSection />}
 
           {/* PLATFORM ADMIN GITHUB APP SETTINGS */}
           {activeTab === "github" && isPlatformAdmin && (

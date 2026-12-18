@@ -14,13 +14,13 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TrackFlow · Project & Ticket Management",
+  title: "Tickets · Project & Ticket Management",
   description:
     "Collaborative project, sprint, and ticket management platform.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "TrackFlow",
+    title: "Tickets",
   },
 };
 
